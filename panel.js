@@ -104,6 +104,15 @@
   let current = [], scanTimer, loadTimer, noticeTimer, running = false, profileKey = '';
   let started = 0, stale = 0, iterations = 0, previous = 0;
   let pageFocus, observer, settingsLoaded = false, gridStats = true;
+  let tileCache = new WeakMap(), links = [], idleScan, analysis, analyzedThreshold;
+
+  function reportForGrid() {
+    if (!analysis || analyzedThreshold !== threshold) {
+      analysis = rank.analyze([...data.values()], threshold);
+      analyzedThreshold = threshold;
+    }
+    return analysis;
+  }
 
   function notice(message) {
     clearTimeout(noticeTimer);
@@ -276,7 +285,7 @@
   }
   function render(reset=false) {
     if (scrim.hidden || !ctx) return;
-    const report = rank.analyze([...data.values()], threshold);
+    const report = reportForGrid();
     const groups = {all:report.rows, winners:report.winners, saved:[...saved.values()]};
     const shown = groups[view];
     const library = view === 'saved';
@@ -337,13 +346,18 @@
   }
   function updateGrid() {
     if (!ctx || !gridStats || lastPath !== location.pathname) return overlays.clear();
-    overlays.draw(ctx,rank.analyze([...data.values()],threshold).rows,threshold);
+    overlays.draw(ctx,reportForGrid().rows,threshold,links);
+  }
+  function cancelScan() {
+    clearTimeout(scanTimer);
+    if (idleScan != null) cancelIdleCallback(idleScan);
+    idleScan = scanTimer = null;
   }
   function scan() {
-    clearTimeout(scanTimer);
-    scanTimer = null;
+    cancelScan();
     if (!ctx || location.pathname !== lastPath || !host.isConnected) return;
-    const rows = dom.scan(ctx);
+    links = [];
+    const rows = dom.scan(ctx,document,{links,cache:tileCache});
     const additional = meta.read(ctx,rows.map(r=>r.id));
     let changed = false;
     for (const row of rows) {
@@ -377,6 +391,7 @@
       data.set(row.id,merged);
       changed = true;
     }
+    if (changed) analysis = null;
     updateGrid();
     if (changed) {
       $('.amount').hidden = !data.size || !ctx.isReels;
@@ -385,9 +400,59 @@
     }
   }
   function scheduleScan() {
-    if (ctx && !scanTimer && !document.hidden) {
-      scanTimer = setTimeout(scan,350);
+    if (!ctx || scanTimer || idleScan != null || document.hidden) return;
+    // Coalesce row insertions, then give the page a chance to paint first.
+    // A timeout keeps the stats live during continuous scrolling.
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      idleScan = requestIdleCallback(scan,{timeout:120});
+    },links.length ? 200 : 60);
+  }
+
+  const mediaLinks = 'a[href*="/reel/"],a[href*="/reels/"],a[href*="/p/"],a[href*="/video/"]';
+  const wrappers = '[data-e2e="user-post-item"],[role="gridcell"]';
+  const scripts = 'script[type="application/json" i],script[type="application/ld+json" i]';
+  const relevant = [mediaLinks,scripts,'.easy-kol-ins-poster-data','.__efluns_created_time'].join(',');
+  function gridChanged(events) {
+    if (!ctx || document.hidden) return;
+    let dirty = false, removed = false;
+    for (const event of events) {
+      const target = event.target.nodeType === 1 ? event.target : event.target.parentElement;
+      if (!target?.isConnected) continue;
+      const children = event.type === 'childList';
+      if (children && event.removedNodes.length) removed = true;
+      if (children && !event.removedNodes.length && event.addedNodes.length === 1 &&
+          event.addedNodes[0].matches?.('[data-reelrank="stats"]')) continue;
+      const anchor = target.closest(mediaLinks);
+      const wrapper = target.closest(wrappers);
+      if (anchor || wrapper || (event.attributeName === 'href' && tileCache.has(target))) {
+        tileCache.delete(anchor || target);
+        if (wrapper) tileCache.delete(wrapper);
+        dirty = true;
+        continue;
+      }
+      if (target.matches(scripts)) dirty = true;
+      if (!children) continue;
+      // Ignore unrelated UI churn. A removed host may need repairing if the
+      // site redrew a tile in place, even if the link itself didn't change.
+      for (const node of [...event.addedNodes,...event.removedNodes]) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches(relevant) || node.querySelector(relevant) ||
+            (gridStats && node.matches('[data-reelrank="stats"]'))) {
+          dirty = true;
+          break;
+        }
+      }
     }
+    if (!dirty) return;
+    // Virtualized grids can update a card while it is outside the observed
+    // document, then reinsert the same element with fresh counts.
+    if (removed) {
+      for (const {anchor,tile} of links) {
+        if (!anchor.isConnected || !tile.isConnected) tileCache.delete(tile);
+      }
+    }
+    scheduleScan();
   }
 
   function stop(message) {
@@ -449,6 +514,7 @@
         notice('Could not read Saved. Refresh this page to try again.');
       });
     }
+    tileCache = new WeakMap();
     scan();
     pageFocus = document.activeElement;
     launch.hidden = true;
@@ -517,7 +583,8 @@
       clearInterval(watcher);
       observer?.disconnect();
       overlays.clear();
-      window.removeEventListener('scroll',scheduleScan,true);
+      cancelScan();
+      links = [];
       host.remove();
       ctx = null;
       return;
@@ -526,8 +593,9 @@
     lastPath = location.pathname;
     observer?.disconnect();
     overlays.clear();
-    clearTimeout(scanTimer);
-    scanTimer = null;
+    cancelScan();
+    tileCache = new WeakMap();
+    links = [];
     if (!scrim.hidden) close();
     const next = dom.getContext();
     const isPost = /^\/(?:[\w.]+\/)?(?:reels?|p)\/[\w-]+\/?$|^\/@[\w.]+\/video\/\d+\/?$/.test(lastPath);
@@ -535,6 +603,7 @@
     if (next ? profileKey !== nextKey : !isPost) {
       profileKey = nextKey;
       data.clear();
+      analysis = null;
       cache.clear();
       grid.replaceChildren();
       current = [];
@@ -552,21 +621,18 @@
     $('#action').textContent = ctx.platform === 'tiktok' ? 'Sort videos' : 'Sort Reels';
     launch.title = ctx.isReels ? 'Open ReelRank' : 'Open this profile’s Reels in ReelRank';
     $('.amount').hidden = !data.size || !ctx.isReels;
-    observer ??= new MutationObserver(events => {
-      if (!ctx) return;
-      if (events.some(r => r.type === 'childList' || r.target.parentElement?.closest('a[href],script[type="application/json"]'))) scheduleScan();
-    });
-    observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','href','poster','aria-label']});
+    observer ??= new MutationObserver(gridChanged);
+    observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,
+      attributes:true,attributeFilter:['src','data-src','href','poster','aria-label','alt','datetime','title']});
     scheduleScan();
     if (ctx.isReels && location.hash === '#reelrank') open();
   }
   const watcher = setInterval(checkRoute,650);
   window.addEventListener('popstate',checkRoute);
   window.addEventListener('resize',scheduleScan,{passive:true});
-  window.addEventListener('scroll',scheduleScan,{passive:true,capture:true});
   document.addEventListener('visibilitychange',()=>{
-    if (document.hidden) stop();
-    else { checkRoute(); scheduleScan(); }
+    if (document.hidden) { cancelScan(); stop(); }
+    else { tileCache = new WeakMap(); checkRoute(); scheduleScan(); }
   });
   chrome.runtime.onMessage.addListener((msg,_sender,reply) => {
     if (msg?.type === 'open-reelrank') {

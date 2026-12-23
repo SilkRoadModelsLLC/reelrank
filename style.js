@@ -22,7 +22,7 @@ svg { display:block; width:17px; height:17px; flex-shrink:0; }
 .launch:hover,.primary:hover:not(:disabled) { background:#36363a; }
 .launch .mark { width:28px; height:28px; }
 .launch .amount { color:#eee; background:#ffffff24; padding:2px 7px; border-radius:7px; font-size:12px; }
-.scrim { position:fixed; inset:0; padding:clamp(10px,4vh,54px) clamp(10px,4vw,70px); background:rgb(20 20 25 / .52); backdrop-filter:blur(6px); display:flex; justify-content:center; overscroll-behavior:contain; }
+.scrim { position:fixed; inset:0; padding:clamp(10px,4vh,54px) clamp(10px,4vw,70px); background:rgb(20 20 25 / .65); display:flex; justify-content:center; overscroll-behavior:contain; }
 .shell { background:#fff; width:min(1220px,100%); border-radius:22px; box-shadow:0 25px 85px #0003; display:flex; flex-direction:column; overflow:hidden; position:relative; }
 .top,.bottom,.bar { gap:16px; justify-content:space-between; flex-shrink:0; }
 .top { padding:20px 24px; border-bottom:1px solid var(--line); }
@@ -67,7 +67,7 @@ svg { display:block; width:17px; height:17px; flex-shrink:0; }
 .fallback { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; z-index:-2; background:linear-gradient(140deg,#3f404a,#27262c); color:#ffffff7a; }
 .fallback svg { width:37px; height:37px; }
 .card a { position:absolute; inset:0; align-items:flex-start; flex-direction:column; justify-content:flex-end; padding:13px 14px; text-shadow:0 1px 5px #0004; }
-.pill,.save,.copyOne { background:#131316aa; backdrop-filter:blur(9px); position:absolute; top:10px; height:29px; border-radius:8px; font-size:13px; font-weight:650; }
+.pill,.save,.copyOne { background:#131316db; position:absolute; top:10px; height:29px; border-radius:8px; font-size:13px; font-weight:650; }
 .pill { left:10px; padding:0 9px; gap:4px; text-shadow:none; }
 .pill.hot { background:var(--orange); color:white; }
 .pill svg { width:14px; height:14px; fill:currentColor; }

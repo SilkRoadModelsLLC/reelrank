@@ -248,15 +248,24 @@
     return Array.from(cards(ctx, root), ({link, anchor, tile}) => ({id:link.id, anchor, tile}));
   }
 
-  function scan(ctx = getContext(), root = document) {
+  // Reuse the same link discovery pass for ranking and overlay placement.
+  // The panel invalidates the per-tile cache when native counts or covers change.
+  function scan(ctx = getContext(), root = document, {links,cache} = {}) {
     const seen = new Map();
     for (const {link, anchor:a, tile} of cards(ctx, root)) {
-      const stats = metrics(tile, a, ctx);
-      const caption = (tile.querySelector('[data-e2e="user-post-item-desc"]')?.textContent ||
-        tile.querySelector('img')?.alt || tile.querySelector('video')?.getAttribute('aria-label') || '').trim();
-      const entry = {...link, thumbnail: cover(tile), caption, ...stats, ...posted(tile, ctx)};
+      links?.push({id:link.id,anchor:a,tile});
+      const previous = cache?.get(tile);
+      let entry = previous?.anchor === a && previous.entry.id === link.id ? previous.entry : null;
+      if (!entry) {
+        const stats = metrics(tile, a, ctx);
+        const caption = (tile.querySelector('[data-e2e="user-post-item-desc"]')?.textContent ||
+          tile.querySelector('img')?.alt || tile.querySelector('video')?.getAttribute('aria-label') || '').trim();
+        entry = {...link, thumbnail: cover(tile), caption, ...stats, ...posted(tile, ctx)};
+        cache?.set(tile,{anchor:a,entry});
+      }
       const old = seen.get(link.id);
       if (old) {
+        entry = {...entry};
         if (old.timestamp !== null && (entry.timestamp === null || (entry.dateOnly && !old.dateOnly))) {
           entry.timestamp = old.timestamp;
           if (old.dateOnly) entry.dateOnly = true;

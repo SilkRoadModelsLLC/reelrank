@@ -8,19 +8,27 @@
   const styles = new CSSStyleSheet();
   styles.replaceSync(`
     :host { all:initial!important; position:absolute!important; inset:0!important; display:block!important;
-      pointer-events:none!important; user-select:none!important; z-index:4!important; overflow:hidden!important;
+      pointer-events:none!important; user-select:none!important; z-index:8!important; overflow:hidden!important;
       container-type:inline-size!important; direction:ltr!important; color-scheme:dark!important; }
     * { box-sizing:border-box; pointer-events:none!important; }
     [hidden] { display:none!important; }
     .badge,.strip { position:absolute; display:flex; align-items:center; font:650 clamp(11px,5.4cqw,15px)/1.23 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
       color:white; -webkit-font-smoothing:antialiased; letter-spacing:-.14px; font-variant-numeric:tabular-nums; }
-    .badge { top:9px; left:50%; transform:translateX(-50%); padding:5px 9px; gap:6px; border-radius:9px;
-      background:#16161be0; backdrop-filter:blur(10px); white-space:nowrap; }
+    .badge { top:7px; left:50%; transform:translateX(-50%); padding:6px 10px; gap:6px; border-radius:9px;
+      background:#16161bf5; backdrop-filter:blur(10px); white-space:nowrap; }
+    :host([data-stacked]) .badge { min-height:40px; min-width:96px; justify-content:center; }
+    .badge::before { content:""; width:15px; height:13px; transform:skew(-11deg);
+      background:linear-gradient(#ff6639 0 0) left bottom / 4px 5px no-repeat,
+        linear-gradient(#ff6639 0 0) center bottom / 4px 9px no-repeat,
+        linear-gradient(#ff6639 0 0) right bottom / 4px 13px no-repeat; }
+    .badge.won::before { filter:brightness(0) invert(1); }
     .badge.won { background:#ea4219; }
     .badge small { font:550 .85em/1.1 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; border-left:1px solid #ffffff66; padding-left:6px; }
     .strip { bottom:0; left:0; right:0; align-items:flex-start; flex-direction:column; gap:5px;
       background:linear-gradient(0deg,#0b0b10fa 0%,#0b0b10fa 29%,#0b0b10d9 60%,#0b0b1075 80%,transparent 100%);
       text-shadow:0 1px 3px #0009; padding:24px clamp(7px,4cqw,13px) 11px; }
+    :host([data-stacked]) .strip { min-height:98px; justify-content:flex-end;
+      background:linear-gradient(0deg,#111116 0%,#111116 78%,transparent); }
     .line,.stat { display:flex; align-items:center; gap:4px; white-space:nowrap; }
     .line { width:100%; flex-wrap:wrap; gap:3px clamp(6px,4cqw,14px); }
     svg { width:1.04em; height:1.04em; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
@@ -55,8 +63,31 @@
     if (mins < 1440) return `${Math.floor(mins/60)}h`;
     return `${Math.floor(mins/1440)}d`;
   }
-  function mount(anchor) {
+  // On signed-in Instagram a relative inline link can wrap a block cover.
+  // The link's union box is full size, but absolute children resolve to a
+  // zero-size inline fragment. Anchor the overlay to the matching card box.
+  function findBox(anchor,tile) {
+    const rect = anchor.getBoundingClientRect();
+    const sized = b => b.width >= 65 && b.height >= 90;
+    const matches = b => sized(b) && (!sized(rect) ||
+      Math.abs(b.left-rect.left) < 4 && Math.abs(b.top-rect.top) < 4 &&
+      Math.abs(b.width-rect.width) < 5 && Math.abs(b.height-rect.height) < 5);
+    const parent = anchor.parentElement;
+    if (parent && parent !== document.body && matches(parent.getBoundingClientRect()) &&
+        !['inline','contents'].includes(getComputedStyle(parent).display) &&
+        parent.querySelectorAll('a[href*="/reel/"],a[href*="/reels/"],a[href*="/p/"],a[href*="/video/"]').length === 1) {
+      return parent;
+    }
+    if (sized(rect) && !['inline','contents'].includes(getComputedStyle(anchor).display)) return anchor;
+    for (const el of [tile,...anchor.children]) {
+      if (el === anchor || el.matches('img,video,svg,[data-reelrank]')) continue;
+      if (matches(el.getBoundingClientRect()) && !['inline','contents'].includes(getComputedStyle(el).display)) return el;
+    }
+    return null;
+  }
+  function mount(box) {
     const host = document.createElement('span');
+    host.setAttribute('data-reelrank','stats');
     const shadow = host.attachShadow({mode:'closed'});
     shadow.adoptedStyleSheets = [styles];
     const stat = k => `<span class="stat ${k}"><svg aria-hidden="true" viewBox="0 0 24 24">${icons[k]}</svg><span></span></span>`;
@@ -66,12 +97,14 @@
         <span class="line extra"><span class="er"></span>${stat('shares')}${stat('reposts')}</span>
         <span class="line when">${stat('date')}</span>
       </span>`;
-    const pos = anchor.style.position;
-    const reposition = getComputedStyle(anchor).position === 'static';
-    if (reposition) anchor.style.position = 'relative';
-    anchor.append(host);
+    const pos = box.style.position;
+    const reposition = getComputedStyle(box).position === 'static';
+    if (reposition) box.style.position = 'relative';
+    box.append(host);
     let last;
     function update(r,threshold) {
+      const stacked = !!box.querySelector(':scope > .easy-kol-ins-poster-data, :scope > .__efluns_created_time');
+      host.toggleAttribute('data-stacked',stacked);
       const elapsed = age(r);
       const signature = [r.id,r.views,r.likes,r.comments,r.reposts,r.shares,r.timestamp,r.estimated,r.dateOnly,r.multiple,threshold,elapsed].join('|');
       if (signature === last) return;
@@ -99,31 +132,52 @@
     }
     function dispose() {
       host.remove();
-      if (reposition && anchor.style.position === 'relative') anchor.style.position = pos;
+      if (reposition && box.style.position === 'relative') box.style.position = pos;
     }
-    return {host,update,dispose};
+    return {host,box,update,dispose};
   }
+  const watching = new Set();
+  let redraw, frame;
+  const resized = new ResizeObserver(() => {
+    if (frame || !redraw) return;
+    frame = requestAnimationFrame(() => { frame = 0; redraw?.(); });
+  });
   function clear() {
+    redraw = null;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    resized.disconnect();
+    watching.clear();
     for (const item of items.values()) item.dispose();
     items.clear();
   }
   function draw(ctx,records,threshold) {
+    redraw = () => draw(ctx,records,threshold);
     const rows = new Map(records.map(r => [r.id,r]));
     const links = globalThis.ReelRankDOM.tiles(ctx);
-    const active = new Set(links.map(item=>item.anchor));
+    const targets = new Map();
+    const active = new Set();
+    for (const {id,anchor,tile} of links) {
+      if (!rows.has(id)) continue;
+      const box = findBox(anchor,tile);
+      const watch = box || anchor.parentElement || anchor;
+      active.add(watch);
+      if (!watching.has(watch)) { resized.observe(watch); watching.add(watch); }
+      if (box) targets.set(anchor,box);
+    }
+    for (const el of watching) {
+      if (!active.has(el)) { resized.unobserve(el); watching.delete(el); }
+    }
     for (const [a,item] of items) {
-      if (!active.has(a) || item.host.parentElement !== a) {
+      if (targets.get(a) !== item.box || item.host.parentElement !== item.box) {
         item.dispose();
         items.delete(a);
       }
     }
     for (const {id,anchor} of links) {
       const r = rows.get(id);
-      if (!r) continue;
-      if (!items.has(anchor)) {
-        if (anchor.offsetHeight < 90 || anchor.offsetWidth < 65) continue;
-        items.set(anchor,mount(anchor));
-      }
+      if (!r || !targets.has(anchor)) continue;
+      if (!items.has(anchor)) items.set(anchor,mount(targets.get(anchor)));
       items.get(anchor).update(r,threshold);
     }
   }
